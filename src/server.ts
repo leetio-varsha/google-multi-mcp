@@ -28,6 +28,7 @@ import {
   gmail,
   isTransient,
 } from "./googleClients.js";
+import { buildMime } from "./mime.js";
 
 const server = new McpServer({ name: "google-multi-mcp", version: "1.0.0" });
 
@@ -239,16 +240,7 @@ server.tool(
     body: z.string().describe("Plain-text email body."),
   },
   guard(async ({ account, to, subject, body }) => {
-    const mime = [
-      `To: ${to}`,
-      `From: ${account}`,
-      `Subject: ${subject}`,
-      "Content-Type: text/plain; charset=utf-8",
-      "MIME-Version: 1.0",
-      "",
-      body,
-    ].join("\r\n");
-    const raw = Buffer.from(mime, "utf-8").toString("base64url");
+    const raw = Buffer.from(buildMime({ from: account, to: [to], subject, body }), "utf-8").toString("base64url");
 
     const svc = gmail(account);
     const draft = await execute(() =>
@@ -262,6 +254,71 @@ server.tool(
       subject,
       status: "draft created (not sent)",
     });
+  }),
+);
+
+/** Upper limit on To + Cc + Bcc of one message: this tool is for letters, not mailings. */
+const MAX_RECIPIENTS = 20;
+
+const addresses = (what: string) => z.array(z.string().email()).describe(`${what}: bare email addresses.`);
+
+server.tool(
+  "gmail_send",
+  "Send an email right away from one of the accounts. It cannot be undone. Call it only after the user " +
+    "approved this exact sender, recipients, subject and text. To answer a message, also pass its id as " +
+    "reply_to_message_id; recipients are never added automatically.",
+  {
+    account: z.string().describe("Sender: account email (must be authorized)."),
+    to: addresses("To").min(1),
+    cc: addresses("Cc").optional(),
+    bcc: addresses("Bcc").optional(),
+    subject: z.string().min(1).describe("Subject; for an answer usually 'Re: <original subject>'."),
+    body: z.string().min(1).describe("Plain-text body."),
+    reply_to_message_id: z.string().optional().describe("Gmail id of the message being answered (from gmail_search or gmail_get_thread)."),
+  },
+  guard(async ({ account, to, cc, bcc, subject, body, reply_to_message_id }) => {
+    const total = to.length + (cc?.length ?? 0) + (bcc?.length ?? 0);
+    if (total > MAX_RECIPIENTS) {
+      return jsonResult({ error: `Not sent: ${total} recipients, the limit is ${MAX_RECIPIENTS}.` });
+    }
+    const svc = gmail(account);
+    const sendAs = await execute(() => svc.users.settings.sendAs.list({ userId: "me" }));
+    const fromName = sendAs.data.sendAs?.find((s) => s.sendAsEmail?.toLowerCase() === account.trim().toLowerCase())?.displayName;
+
+    let threadId: string | undefined;
+    let original: Record<string, string> = {};
+    if (reply_to_message_id) {
+      const msg = await execute(() =>
+        svc.users.messages.get({
+          userId: "me",
+          id: reply_to_message_id,
+          format: "metadata",
+          metadataHeaders: ["Message-ID", "References"],
+        }),
+      );
+      threadId = msg.data.threadId ?? undefined;
+      original = headersToDict(msg.data.payload?.headers ?? []);
+    }
+    const raw = Buffer.from(
+      buildMime({
+        from: account.trim().toLowerCase(),
+        fromName: fromName ?? undefined,
+        to,
+        cc,
+        bcc,
+        subject,
+        body,
+        inReplyTo: original["message-id"],
+        references: original["references"],
+      }),
+      "utf-8",
+    ).toString("base64url");
+    // No retries: after a timeout or a 5xx the message may already be on its way.
+    const sent = await execute(
+      () => svc.users.messages.send({ userId: "me", requestBody: { raw, threadId } }, { retry: false }),
+      0,
+    );
+    return jsonResult({ account, message_id: sent.data.id, thread_id: sent.data.threadId, to, cc, bcc, subject, status: "sent" });
   }),
 );
 

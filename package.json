@@ -13,7 +13,8 @@
     "auth": "node dist/auth.js",
     "dev": "tsx src/server.ts",
     "auth:dev": "tsx src/auth.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
