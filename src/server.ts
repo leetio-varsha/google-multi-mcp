@@ -259,6 +259,7 @@ server.tool(
 
 /** Upper limit on To + Cc + Bcc of one message: this tool is for letters, not mailings. */
 const MAX_RECIPIENTS = 20;
+const MAX_ATTACHED = 20 * 1024 * 1024;
 
 const addresses = (what: string) => z.array(z.string().email()).describe(`${what}: bare email addresses.`);
 
@@ -275,11 +276,21 @@ server.tool(
     subject: z.string().min(1).describe("Subject; for an answer usually 'Re: <original subject>'."),
     body: z.string().min(1).describe("Plain-text body."),
     reply_to_message_id: z.string().optional().describe("Gmail id of the message being answered (from gmail_search or gmail_get_thread)."),
+    attachments: z
+      .array(z.object({ filename: z.string().min(1).max(255), mime_type: z.string().max(100), data: z.string().min(1).describe("base64") }))
+      .max(5)
+      .optional()
+      .describe("Files, together up to 20 MB."),
   },
-  guard(async ({ account, to, cc, bcc, subject, body, reply_to_message_id }) => {
+  guard(async ({ account, to, cc, bcc, subject, body, reply_to_message_id, attachments }) => {
     const total = to.length + (cc?.length ?? 0) + (bcc?.length ?? 0);
     if (total > MAX_RECIPIENTS) {
       return jsonResult({ error: `Not sent: ${total} recipients, the limit is ${MAX_RECIPIENTS}.` });
+    }
+    const files = (attachments ?? []) as Array<{ filename: string; mime_type: string; data: string }>;
+    const bytes = files.reduce((n, a) => n + Buffer.byteLength(a.data, "base64"), 0);
+    if (bytes > MAX_ATTACHED) {
+      return jsonResult({ error: "Not sent: the files are larger than 20 MB together." });
     }
     const svc = gmail(account);
     const sendAs = await execute(() => svc.users.settings.sendAs.list({ userId: "me" }));
@@ -299,25 +310,24 @@ server.tool(
       threadId = msg.data.threadId ?? undefined;
       original = headersToDict(msg.data.payload?.headers ?? []);
     }
-    const raw = Buffer.from(
-      buildMime({
-        from: account.trim().toLowerCase(),
-        fromName: fromName ?? undefined,
-        to,
-        cc,
-        bcc,
-        subject,
-        body,
-        inReplyTo: original["message-id"],
-        references: original["references"],
-      }),
-      "utf-8",
-    ).toString("base64url");
+    const mime = buildMime({
+      from: account.trim().toLowerCase(),
+      fromName: fromName ?? undefined,
+      to,
+      cc,
+      bcc,
+      subject,
+      body,
+      inReplyTo: original["message-id"],
+      references: original["references"],
+      attachments: files.map((a) => ({ filename: a.filename, mimeType: a.mime_type, data: a.data })),
+    });
+    // Files go through the upload address: the plain one takes only small messages.
+    const params = files.length
+      ? { userId: "me", requestBody: { threadId }, media: { mimeType: "message/rfc822", body: mime } }
+      : { userId: "me", requestBody: { raw: Buffer.from(mime, "utf-8").toString("base64url"), threadId } };
     // No retries: after a timeout or a 5xx the message may already be on its way.
-    const sent = await execute(
-      () => svc.users.messages.send({ userId: "me", requestBody: { raw, threadId } }, { retry: false }),
-      0,
-    );
+    const sent = await execute(() => svc.users.messages.send(params, { retry: false }), 0);
     return jsonResult({ account, message_id: sent.data.id, thread_id: sent.data.threadId, to, cc, bcc, subject, status: "sent" });
   }),
 );

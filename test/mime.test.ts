@@ -33,3 +33,22 @@ test("an answer carries the thread headers and the body survives", () => {
   assert.ok(encoded.split("\r\n").every((l) => l.length <= 76));
   assert.equal(Buffer.from(encoded, "base64").toString("utf-8"), body.replace("\n", "\r\n"));
 });
+
+test("files travel whole, with a name in any alphabet that cannot add a header", () => {
+  const data = Buffer.from(Array.from({ length: 5000 }, (_, i) => i % 256));
+  const mime = buildMime({
+    from: "a@x.io", to: ["b@x.io"], subject: "x", body: "Привет",
+    attachments: [{ filename: 'Договір "1"\r\nBcc: evil@x.io.pdf', mimeType: "application/pdf\r\nX: 1", data: data.toString("base64") }],
+  });
+  const boundary = /boundary="([^"]+)"/.exec(mime)![1];
+  const parts = mime.split(`--${boundary}`);
+  assert.equal(parts.length, 4);
+  assert.equal(parts[3], "--\r\n");
+  assert.ok(!/^(Bcc|X):/m.test(mime));
+  const [head, body] = parts[2].trim().split("\r\n\r\n");
+  assert.match(head, /^Content-Type: application\/octet-stream\r\n/);
+  assert.equal(decodeURIComponent(/filename\*=UTF-8''(\S+)/.exec(head)![1]), 'Договір "1" Bcc: evil@x.io.pdf');
+  assert.deepEqual(Buffer.from(body, "base64"), data);
+  assert.ok(mime.split("\r\n").every((l) => l.length <= 998));
+  assert.equal(Buffer.from(parts[1].trim().split("\r\n\r\n")[1], "base64").toString("utf-8"), "Привет");
+});
