@@ -30,6 +30,7 @@ with the same shape to override it without touching the committed file.
 | `gmail_search(account, query, max_results=10)` | Search Gmail (Gmail query syntax). |
 | `gmail_get_thread(account, thread_id)` | Full thread with plain-text bodies. |
 | `gmail_create_draft(account, to, subject, body)` | Create a draft (does **not** send). |
+| `gmail_send(account, to[], subject, body, cc?, bcc?, reply_to_message_id?)` | Send at once, or answer a message in its thread. At most 20 recipients, never retried. |
 | `drive_search(account, query, max_results=10)` | Search Drive by name / full text. |
 | `drive_read_file(account, file_id)` | Read a file (Docs/Sheets/Slides exported to text). |
 | `drive_list_recent(account, max_results=20)` | Most recently modified files. |
@@ -77,7 +78,7 @@ google-multi-mcp/
 3. Fill in app name, support email, developer email.
 4. **Scopes**: you can leave the scope list empty here; the server requests
    scopes at runtime. The scopes used are:
-   - `gmail.readonly`, `gmail.compose`
+   - `gmail.readonly`, `gmail.compose` (`gmail_send` also works with the narrower `gmail.send`)
    - `drive.readonly`, `drive.file`
    - `calendar`
 5. **Test users**: while the app is in "Testing" status, add **every account**
