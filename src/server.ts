@@ -8,6 +8,7 @@
  * authorize them with `auth.ts` before use.
  */
 
+import { Transform, type Readable } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -508,7 +509,20 @@ server.tool(
 // --------------------------------------------------------------------------- //
 
 async function main(): Promise<void> {
-  const transport = new StdioServerTransport();
+  // The SDK joins its whole buffer on every chunk, half a minute for a letter with large files: give it whole lines.
+  let waiting: Buffer[] = [];
+  const input = process.stdin.pipe(
+    new Transform({
+      transform(chunk: Buffer, _encoding, done) {
+        waiting.push(chunk);
+        if (!chunk.includes(10)) return done();
+        const whole = Buffer.concat(waiting);
+        waiting = [];
+        done(null, whole);
+      },
+    }),
+  );
+  const transport = new StdioServerTransport(input as unknown as Readable);
   await server.connect(transport);
   // Logs must go to stderr — stdout is the MCP stdio channel.
   console.error("google-multi-mcp running on stdio");
