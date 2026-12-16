@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MAX_MARK, findUnread, markRead, pooled } from "../src/unread.js";
+import { MAX_MARK, findUnread, markFound, markRead, pooled } from "../src/unread.js";
 
 const run = <T>(fn: () => Promise<T>) => fn();
 const gone = Object.assign(new Error("not found"), { code: 404 });
@@ -27,6 +27,14 @@ test("only UNREAD is removed, only from unread messages, each once; bad ids are 
   const { svc, changes } = fake({ a: ["UNREAD", "INBOX"], b: ["INBOX"], c: ["UNREAD"] }, { t: ["a", "b", "c"] });
   assert.deepEqual(await markRead(svc, run, ["a", "a", "b", "x"], ["t", "y"]), { marked: 2, missing: ["x", "y"] });
   assert.deepEqual(changes, [{ userId: "me", requestBody: { ids: ["a", "c"], removeLabelIds: ["UNREAD"] } }]);
+});
+
+test("ids just found are marked in one request without reading each message", async () => {
+  const { svc, changes } = fake({});
+  assert.deepEqual(await markFound(svc, run, ["a", "b", "a"]), { marked: 2, missing: [] });
+  assert.deepEqual(changes, [{ userId: "me", requestBody: { ids: ["a", "b"], removeLabelIds: ["UNREAD"] } }]);
+  await markFound(svc, run, []);
+  assert.equal(changes.length, 1);
 });
 
 test("nothing unread: Gmail is not asked to change anything", async () => {

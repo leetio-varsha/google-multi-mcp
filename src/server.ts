@@ -30,7 +30,7 @@ import {
   isTransient,
 } from "./googleClients.js";
 import { buildMime } from "./mime.js";
-import { MAX_MARK, countUnread, findUnread, markRead, pooled } from "./unread.js";
+import { MAX_MARK, countUnread, findUnread, markFound, markRead, pooled } from "./unread.js";
 
 const server = new McpServer({ name: "google-multi-mcp", version: "1.0.0" });
 
@@ -249,9 +249,17 @@ server.tool(
     account: z.string().describe("Account email (must be authorized)."),
     message_ids: idList("Message ids."),
     thread_ids: idList("Thread ids: every unread message of the thread."),
+    found_unread: z.boolean().optional().describe("message_ids come from gmail_find_unread: mark them without checking each one."),
   },
-  guard(async ({ account, message_ids = [], thread_ids = [] }) =>
-    jsonResult({ account, ...(await markRead(gmail(account), execute, message_ids, thread_ids)) })),
+  guard(async ({ account, message_ids = [], thread_ids = [], found_unread }) => {
+    const svc = gmail(account);
+    return jsonResult({
+      account,
+      ...(found_unread && !thread_ids.length
+        ? await markFound(svc, execute, message_ids)
+        : await markRead(svc, execute, message_ids, thread_ids)),
+    });
+  }),
 );
 
 server.tool(

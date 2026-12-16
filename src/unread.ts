@@ -54,6 +54,14 @@ const status = (err: unknown) => {
   return String(e.response?.status ?? e.code ?? "");
 };
 
+/** Remove UNREAD from ids that findUnread has just returned: one request, no look at each message. */
+export async function markFound(svc: gmail_v1.Gmail, run: Run, ids: string[]) {
+  const unique = [...new Set(ids)];
+  if (unique.length)
+    await run(() => svc.users.messages.batchModify({ userId: "me", requestBody: { ids: unique, removeLabelIds: ["UNREAD"] } }));
+  return { marked: unique.length, missing: [] as string[] };
+}
+
 /** Remove UNREAD from the given messages and from the messages of the given threads. */
 export async function markRead(svc: gmail_v1.Gmail, run: Run, messageIds: string[], threadIds: string[]) {
   const missing: string[] = [];
