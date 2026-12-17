@@ -29,6 +29,7 @@ import {
   gmail,
   isTransient,
 } from "./googleClients.js";
+import { allEvents, createEvent, deleteEvent, getEvent, listCalendars, updateEvent } from "./calendars.js";
 import { buildMime } from "./mime.js";
 import { MAX_MARK, countUnread, findUnread, markFound, markRead, pooled } from "./unread.js";
 
@@ -486,72 +487,81 @@ server.tool(
   }),
 );
 
+const ACCOUNT = z.string().describe("Account email (must be authorized).");
+const CALENDAR = z.string().max(300).optional().describe("Calendar id, default: the primary calendar.");
+const EVENT = z.string().min(1).max(1100).describe("Event id.");
+const NOTIFY = z.boolean().optional().describe("Send Google's e-mails to the guests (default false).");
+const ETAG = z.string().max(200).optional().describe("Refuse when the event changed since it was read.");
+const WHEN = "RFC3339 date and time, or YYYY-MM-DD for a whole day";
+const details = {
+  time_zone: z.string().max(60).optional().describe("IANA zone for times without an offset."),
+  location: z.string().max(1000).optional(),
+  description: z.string().max(8000).optional(),
+  attendees: z.array(z.string().email()).max(50).optional().describe("Guests to invite (an update adds them to the present ones)."),
+  reminder_minutes: z.number().int().min(0).max(40320).optional().describe("One popup reminder instead of the calendar's default ones."),
+};
+
+server.tool(
+  "calendar_list_calendars",
+  "All calendars in an account's calendar list.",
+  { account: ACCOUNT },
+  guard(async ({ account }) => jsonResult({ account, calendars: await listCalendars(calendar(account), execute) })),
+);
+
 server.tool(
   "calendar_list_events",
-  "List primary-calendar events for an account within an optional time window.",
+  "Events from all calendars of an account (public holidays left out) within an optional time window.",
   {
-    account: z.string().describe("Account email (must be authorized)."),
+    account: ACCOUNT,
     time_min: z.string().optional().describe("RFC3339 lower bound, e.g. 2026-05-29T00:00:00Z."),
     time_max: z.string().optional().describe("RFC3339 upper bound."),
+    query: z.string().max(300).optional().describe("Free text search."),
   },
-  guard(async ({ account, time_min, time_max }) => {
-    const svc = calendar(account);
-    const res = await execute(() =>
-      svc.events.list({
-        calendarId: "primary",
-        singleEvents: true,
-        orderBy: "startTime",
-        maxResults: 50,
-        timeMin: time_min,
-        timeMax: time_max,
-      }),
-    );
-    const events = (res.data.items ?? []).map((ev) => ({
-      id: ev.id,
-      summary: ev.summary ?? "",
-      start: ev.start?.dateTime ?? ev.start?.date,
-      end: ev.end?.dateTime ?? ev.end?.date,
-      location: ev.location ?? "",
-      attendees: (ev.attendees ?? []).map((a) => a.email),
-      htmlLink: ev.htmlLink ?? "",
-    }));
-    return jsonResult({ account, count: events.length, events });
-  }),
+  guard(async ({ account, time_min, time_max, query }) =>
+    jsonResult({ account, ...(await allEvents(calendar(account), execute, { timeMin: time_min, timeMax: time_max, query })) })),
+);
+
+server.tool(
+  "calendar_get_event",
+  "One event.",
+  { account: ACCOUNT, calendar_id: CALENDAR, event_id: EVENT },
+  guard(async ({ account, calendar_id, event_id }) =>
+    jsonResult({ account, event: await getEvent(calendar(account), execute, calendar_id ?? "primary", event_id) })),
 );
 
 server.tool(
   "calendar_create_event",
-  "Create an event on an account's primary calendar.",
+  "Create an event. Never retried.",
   {
-    account: z.string().describe("Account email (must be authorized)."),
+    account: ACCOUNT, calendar_id: CALENDAR,
     summary: z.string().describe("Event title."),
-    start: z.string().describe("RFC3339 start datetime, e.g. 2026-05-29T15:00:00Z."),
-    end: z.string().describe("RFC3339 end datetime."),
-    attendees: z.array(z.string()).optional().describe("Optional attendee email addresses."),
+    start: z.string().describe(`Start: ${WHEN}.`),
+    end: z.string().describe(`End: ${WHEN}; the end day itself is not included.`),
+    ...details, notify: NOTIFY,
   },
-  guard(async ({ account, summary, start, end, attendees }) => {
-    const svc = calendar(account);
-    const res = await execute(() =>
-      svc.events.insert({
-        calendarId: "primary",
-        sendUpdates: "none",
-        requestBody: {
-          summary,
-          start: { dateTime: start },
-          end: { dateTime: end },
-          attendees: attendees?.map((email: string) => ({ email })),
-        },
-      }),
-    );
-    const ev = res.data;
-    return jsonResult({
-      account,
-      event_id: ev.id,
-      summary: ev.summary,
-      start: ev.start?.dateTime,
-      end: ev.end?.dateTime,
-      htmlLink: ev.htmlLink,
-    });
+  guard(async ({ account, calendar_id, notify, attendees, ...change }) =>
+    jsonResult({ account, event: await createEvent(calendar(account), calendar_id ?? "primary", { ...change, add_attendees: attendees }, notify) })),
+);
+
+server.tool(
+  "calendar_update_event",
+  "Change the given fields of one event. Never retried.",
+  {
+    account: ACCOUNT, calendar_id: CALENDAR, event_id: EVENT,
+    summary: z.string().optional(), start: z.string().optional().describe(WHEN), end: z.string().optional().describe(WHEN),
+    ...details, notify: NOTIFY, etag: ETAG,
+  },
+  guard(async ({ account, calendar_id, event_id, notify, etag, attendees, ...change }) =>
+    jsonResult({ account, event: await updateEvent(calendar(account), execute, calendar_id ?? "primary", event_id, { ...change, add_attendees: attendees }, notify, etag) })),
+);
+
+server.tool(
+  "calendar_delete_event",
+  "Delete one event. Never retried.",
+  { account: ACCOUNT, calendar_id: CALENDAR, event_id: EVENT, notify: NOTIFY, etag: ETAG },
+  guard(async ({ account, calendar_id, event_id, notify, etag }) => {
+    await deleteEvent(calendar(account), calendar_id ?? "primary", event_id, notify, etag);
+    return jsonResult({ account, deleted: event_id });
   }),
 );
 
