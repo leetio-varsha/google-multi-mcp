@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allEvents, createEvent, deleteEvent, moment, updateEvent } from "../src/calendars.js";
+import { allEvents, createEvent, deleteEvent, describeEvent, moment, updateEvent } from "../src/calendars.js";
 
 const run = <T>(fn: () => Promise<T>) => fn();
 
@@ -39,6 +39,11 @@ test("all calendars but public holidays; a broken or cut one is named", async ()
 test("a day stays a day, a time keeps its zone, and a patch can switch between them", () => {
   assert.deepEqual(moment("2026-12-18"), { date: "2026-12-18", dateTime: null, timeZone: null });
   assert.deepEqual(moment("2026-12-18T15:00:00", "Europe/Madrid"), { dateTime: "2026-12-18T15:00:00", date: null, timeZone: "Europe/Madrid" });
+});
+
+test("an own popup reminder is told, a default one is not", () => {
+  assert.equal(describeEvent({ id: "e", reminders: { useDefault: false, overrides: [{ method: "email", minutes: 5 }, { method: "popup", minutes: 0 }] } }).reminder_minutes, 0);
+  assert.equal(describeEvent({ id: "e", reminders: { useDefault: true } }).reminder_minutes, null);
 });
 
 test("guests get e-mails only when asked; changes are not retried and can be tied to the version shown", async () => {

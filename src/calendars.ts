@@ -41,6 +41,7 @@ export function describeEvent(ev: Ev) {
     recurring_event_id: ev.recurringEventId ?? null,
     recurring: Boolean(ev.recurringEventId || ev.recurrence?.length),
     meeting_link: ev.hangoutLink ?? ev.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri ?? "",
+    reminder_minutes: ev.reminders?.useDefault ? null : ev.reminders?.overrides?.find((r) => r.method === "popup")?.minutes ?? null,
     type: ev.eventType ?? "default",
     html_link: ev.htmlLink ?? "",
   };
