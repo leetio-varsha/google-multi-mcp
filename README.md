@@ -37,8 +37,12 @@ with the same shape to override it without touching the committed file.
 | `drive_search(account, query, max_results=10)` | Search Drive by name / full text. |
 | `drive_read_file(account, file_id)` | Read a file (Docs/Sheets/Slides exported to text). |
 | `drive_list_recent(account, max_results=20)` | Most recently modified files. |
-| `calendar_list_events(account, time_min?, time_max?)` | List primary-calendar events. |
-| `calendar_create_event(account, summary, start, end, attendees?)` | Create an event. |
+| `calendar_list_calendars(account)` | All calendars of the account. |
+| `calendar_list_events(account, time_min?, time_max?, query?)` | Events of all its calendars, public holidays left out. |
+| `calendar_get_event(account, calendar_id?, event_id)` | One event. |
+| `calendar_create_event(account, calendar_id?, summary, start, end, …)` | Create an event; guests get e-mails only with `notify`. |
+| `calendar_update_event(account, calendar_id?, event_id, …, etag?)` | Change some fields of one event. |
+| `calendar_delete_event(account, calendar_id?, event_id, etag?)` | Delete one event. |
 
 If an account has no token yet, the tool returns a clear error:
 `No token for <account> — run: npm run auth -- <account>`.
@@ -83,7 +87,7 @@ google-multi-mcp/
    scopes at runtime. The scopes used are:
    - `gmail.readonly`, `gmail.compose` (`gmail_send` also works with the narrower `gmail.send`; `gmail_mark_read` needs `gmail.modify`, which covers reading, drafts and sending too)
    - `drive.readonly`, `drive.file`
-   - `calendar`
+   - `calendar` (or the narrower `calendar.events` + `calendar.calendarlist.readonly`)
 5. **Test users**: while the app is in "Testing" status, add **every account**
    from the registry as a test user. Otherwise OAuth will refuse them.
    (Testing-mode refresh tokens expire after 7 days — publish the app to make
