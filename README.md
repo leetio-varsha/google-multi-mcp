@@ -27,9 +27,12 @@ with the same shape to override it without touching the committed file.
 | Tool | Description |
 | --- | --- |
 | `list_accounts()` | Configured accounts and whether each is authorized. |
-| `gmail_search(account, query, max_results=10)` | Search Gmail (Gmail query syntax). |
+| `gmail_search(account, query, max_results=10, page_token?)` | Search Gmail (Gmail query syntax), up to 100 per page. |
 | `gmail_get_thread(account, thread_id)` | Full thread with plain-text bodies. |
 | `gmail_create_draft(account, to, subject, body)` | Create a draft (does **not** send). |
+| `gmail_unread_count(account)` | Unread messages: all, and in the inbox. |
+| `gmail_find_unread(account, query, examples?)` | Ids of matching unread messages (at most 1000) and a few examples. Changes nothing. |
+| `gmail_mark_read(account, message_ids?, thread_ids?)` | Remove the UNREAD label, nothing else. Needs the scope `gmail.modify`. |
 | `gmail_send(account, to[], subject, body, cc?, bcc?, reply_to_message_id?)` | Send at once, or answer a message in its thread. At most 20 recipients, never retried. |
 | `drive_search(account, query, max_results=10)` | Search Drive by name / full text. |
 | `drive_read_file(account, file_id)` | Read a file (Docs/Sheets/Slides exported to text). |
@@ -78,7 +81,7 @@ google-multi-mcp/
 3. Fill in app name, support email, developer email.
 4. **Scopes**: you can leave the scope list empty here; the server requests
    scopes at runtime. The scopes used are:
-   - `gmail.readonly`, `gmail.compose` (`gmail_send` also works with the narrower `gmail.send`)
+   - `gmail.readonly`, `gmail.compose` (`gmail_send` also works with the narrower `gmail.send`; `gmail_mark_read` needs `gmail.modify`, which covers reading, drafts and sending too)
    - `drive.readonly`, `drive.file`
    - `calendar`
 5. **Test users**: while the app is in "Testing" status, add **every account**
@@ -204,8 +207,9 @@ Restart the client. Then try: *"List my connected Google accounts"* or
 - `.env` and `tokens.enc` are gitignored — do not commit them.
 - Or keep them out of the repo entirely with `GMM_HOME` (see step 5).
 - `tokens.enc` is written with `0600` permissions.
-- Scopes are minimal for the feature set: Gmail is read + compose (drafts only,
-  **no send**); Drive is readonly + file; Calendar is full (needed to create
+- Scopes are yours to choose in the config. `gmail.modify` also allows archiving
+  and moving to trash, but no tool here does that: the only label change is
+  removing UNREAD. Drive is readonly + file; Calendar is full (needed to create
   events).
 
 ## Troubleshooting

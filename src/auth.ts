@@ -135,6 +135,14 @@ async function authorizeAccount(account: string, store: TokenStore): Promise<voi
     return;
   }
 
+  // Google lets the user untick single permissions: such a token would fail later, at the first use.
+  const granted = (tokens.scope ?? "").split(" ");
+  const refused = getScopes().filter((s) => !granted.includes(s));
+  if (refused.length) {
+    console.error(`  ! Not granted: ${refused.join(", ")}. Nothing saved — re-run and tick every box.`);
+    return;
+  }
+
   store.set(account, tokens);
   console.log(`  ✓ Saved token for ${account}`);
 }

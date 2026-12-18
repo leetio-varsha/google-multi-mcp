@@ -30,6 +30,7 @@ import {
   isTransient,
 } from "./googleClients.js";
 import { buildMime } from "./mime.js";
+import { MAX_MARK, countUnread, findUnread, markFound, markRead, pooled } from "./unread.js";
 
 const server = new McpServer({ name: "google-multi-mcp", version: "1.0.0" });
 
@@ -152,6 +153,21 @@ function summarizeMessage(msg: gmail_v1.Schema$Message): Record<string, unknown>
   };
 }
 
+/** Headers and snippets of the given messages, in the same order. */
+function summaries(svc: gmail_v1.Gmail, ids: string[]): Promise<Record<string, unknown>[]> {
+  return pooled(ids, async (id) => {
+    const full = await execute(() =>
+      svc.users.messages.get({
+        userId: "me",
+        id,
+        format: "metadata",
+        metadataHeaders: ["From", "To", "Cc", "Subject", "Date"],
+      }),
+    );
+    return summarizeMessage(full.data);
+  });
+}
+
 // --------------------------------------------------------------------------- //
 // Tools
 // --------------------------------------------------------------------------- //
@@ -186,28 +202,63 @@ server.tool(
   {
     account: z.string().describe("Account email (must be authorized)."),
     query: z.string().describe("Gmail search query."),
-    max_results: z.number().int().optional().describe("Max messages to return (1-50, default 10)."),
+    max_results: z.number().int().optional().describe("Max messages to return (1-100, default 10)."),
+    page_token: z.string().optional().describe("next_page_token of the previous answer to the same query."),
   },
-  guard(async ({ account, query, max_results }) => {
-    const max = clamp(max_results ?? 10, 1, 50);
+  guard(async ({ account, query, max_results, page_token }) => {
+    const max = clamp(max_results ?? 10, 1, 100);
     const svc = gmail(account);
     const listing = await execute(() =>
-      svc.users.messages.list({ userId: "me", q: query, maxResults: max }),
+      svc.users.messages.list({ userId: "me", q: query, maxResults: max, pageToken: page_token }),
     );
     const ids = (listing.data.messages ?? []).map((m) => m.id!).filter(Boolean);
-    const messages: Record<string, unknown>[] = [];
-    for (const id of ids) {
-      const full = await execute(() =>
-        svc.users.messages.get({
-          userId: "me",
-          id,
-          format: "metadata",
-          metadataHeaders: ["From", "To", "Cc", "Subject", "Date"],
-        }),
-      );
-      messages.push(summarizeMessage(full.data));
-    }
-    return jsonResult({ account, query, count: messages.length, messages });
+    const messages = await summaries(svc, ids);
+    return jsonResult({ account, query, count: messages.length, next_page_token: listing.data.nextPageToken ?? null, messages });
+  }),
+);
+
+server.tool(
+  "gmail_unread_count",
+  "Number of unread messages in a mailbox: all of them, and those in the inbox.",
+  { account: z.string().describe("Account email (must be authorized).") },
+  guard(async ({ account }) => jsonResult({ account, ...(await countUnread(gmail(account), execute)) })),
+);
+
+server.tool(
+  "gmail_find_unread",
+  "Ids of unread messages that match a Gmail query, without spam and trash, plus a few examples. Changes nothing.",
+  {
+    account: z.string().describe("Account email (must be authorized)."),
+    query: z.string().describe("Gmail search query; only unread messages are returned."),
+    examples: z.number().int().min(0).max(20).optional().describe("How many to show with headers (default 8)."),
+  },
+  guard(async ({ account, query, examples }) => {
+    const svc = gmail(account);
+    const { ids, more } = await findUnread(svc, execute, query);
+    return jsonResult({ account, query, count: ids.length, more, ids, examples: await summaries(svc, ids.slice(0, examples ?? 8)) });
+  }),
+);
+
+const idList = (what: string) =>
+  z.array(z.string().regex(/^[0-9a-zA-Z_-]{1,64}$/)).max(MAX_MARK).optional().describe(what);
+
+server.tool(
+  "gmail_mark_read",
+  "Mark messages as read: removes the UNREAD label and changes nothing else. Needs the gmail.modify scope.",
+  {
+    account: z.string().describe("Account email (must be authorized)."),
+    message_ids: idList("Message ids."),
+    thread_ids: idList("Thread ids: every unread message of the thread."),
+    found_unread: z.boolean().optional().describe("message_ids come from gmail_find_unread: mark them without checking each one."),
+  },
+  guard(async ({ account, message_ids = [], thread_ids = [], found_unread }) => {
+    const svc = gmail(account);
+    return jsonResult({
+      account,
+      ...(found_unread && !thread_ids.length
+        ? await markFound(svc, execute, message_ids)
+        : await markRead(svc, execute, message_ids, thread_ids)),
+    });
   }),
 );
 
